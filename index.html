@@ -249,15 +249,37 @@
       overflow: hidden;
       border: 1px solid var(--border);
       width: 100%;
-      transition: border-color 0.2s, box-shadow 0.2s;
+      transition: border-color 0.25s, box-shadow 0.25s, transform 0.25s;
       box-shadow: 0 6px 20px rgba(2, 6, 23, 0.22);
     }
     body.light .card {
       box-shadow: 0 4px 14px rgba(15, 23, 42, 0.05);
     }
     .card.highlight {
-      border-color: var(--accent);
-      box-shadow: 0 0 0 2px rgba(59, 130, 246, 0.35);
+      border-color: #60a5fa;
+      box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.45), 0 12px 30px rgba(37, 99, 235, 0.35);
+      animation: pulseHighlight 1.6s ease-in-out 3;
+    }
+    @keyframes pulseHighlight {
+      0%, 100% {
+        box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.45), 0 12px 30px rgba(37, 99, 235, 0.35);
+      }
+      50% {
+        box-shadow: 0 0 0 6px rgba(99, 102, 241, 0.7), 0 16px 36px rgba(79, 70, 229, 0.5);
+      }
+    }
+    .shared-banner-tag {
+      position: absolute;
+      bottom: 10px;
+      left: 10px;
+      background: rgba(15, 23, 42, 0.88);
+      border: 1px solid #60a5fa;
+      color: #93c5fd;
+      font-size: 10px;
+      font-weight: 800;
+      padding: 3px 8px;
+      border-radius: 6px;
+      letter-spacing: 0.4px;
     }
     .thumb-wrap {
       position: relative;
@@ -632,7 +654,7 @@
     <button onclick="toggleTheme()" style="width:100%;padding:10px;border-radius:10px;border:1px solid var(--border);background:var(--elevated);color:var(--text);cursor:pointer;font-weight:600;">
       🌓 Switch Dark / Light Theme
     </button>
-    <p style="margin-top:20px;font-size:12px;color:var(--sub);">Viral Hub • Firebase Connected</p>
+    <p style="margin-top:20px;font-size:12px;color:var(--sub);">Viral Hub • @neongameviralbot</p>
   </div>
 
   <!-- Header -->
@@ -755,8 +777,7 @@
 
   <script>
     const FIREBASE_URL = "https://viral-1cf2b-default-rtdb.firebaseio.com";
-    const DEFAULT_BOT_USERNAME = "NeonOrbitgameBot";
-    const MINI_APP_URL = "https://hagsnsvsmsg5282-collab.github.io/Neon-Orbit/";
+    const DEFAULT_BOT_USERNAME = "neongameviralbot";
     const PRE_AD_SECONDS = 5;
     const POST_AD_SECONDS = 5;
     const UNLOCK_DURATION_MS = 3 * 60 * 1000;
@@ -784,7 +805,6 @@
       appTitle: "Viral Hub",
       appBadge: "HUB",
       botUsername: DEFAULT_BOT_USERNAME,
-      miniAppUrl: MINI_APP_URL,
       tutorialText: "1. Select any video from the Home feed.\n2. Wait 5s for ad load, watch ad, then click the next step button.\n3. Unlocked link stays active for 3 minutes, then expires automatically."
     };
 
@@ -797,6 +817,7 @@
     let pendingShareVideo = null;
     let pendingShareUrl = "";
     let pendingShareText = "";
+    let sharedFocusHandled = false;
 
     let activeVideo = null;
     let activeStepsCount = 3;
@@ -931,18 +952,35 @@
       }).join("");
     }
 
+    function extractVideoIdFromParam(rawVal) {
+      if (!rawVal) return null;
+      const val = String(rawVal).trim();
+      if (!val) return null;
+      if (val.startsWith("video_")) {
+        return decodeStartParam(val.replace(/^video_/, ""));
+      }
+      if (val.startsWith("post_")) {
+        return decodeStartParam(val.replace(/^post_/, ""));
+      }
+      return decodeStartParam(val);
+    }
+
     function getSharedVideoIdFromUrl() {
       const params = new URLSearchParams(window.location.search);
-      const queryVideo = params.get("video") || params.get("post") || params.get("tgWebAppStartParam");
+      const queryVideo = params.get("video") || params.get("post") || params.get("tgWebAppStartParam") || params.get("startapp");
       if (queryVideo) {
-        return queryVideo.startsWith("video_")
-          ? decodeStartParam(queryVideo.replace(/^video_/, ""))
-          : queryVideo;
+        return extractVideoIdFromParam(queryVideo);
+      }
+
+      if (window.location.hash && window.location.hash.includes("tgWebAppStartParam=")) {
+        const hashParams = new URLSearchParams(window.location.hash.replace(/^#/, ""));
+        const hashStart = hashParams.get("tgWebAppStartParam");
+        if (hashStart) return extractVideoIdFromParam(hashStart);
       }
 
       const startParam = tg && tg.initDataUnsafe && tg.initDataUnsafe.start_param ? tg.initDataUnsafe.start_param : "";
-      if (startParam.startsWith("video_")) {
-        return decodeStartParam(startParam.replace(/^video_/, ""));
+      if (startParam) {
+        return extractVideoIdFromParam(startParam);
       }
       return null;
     }
@@ -950,11 +988,29 @@
     function focusSharedVideoIfAny() {
       const sharedId = getSharedVideoIdFromUrl();
       if (!sharedId) return;
-      const targetCard = document.querySelector(`.card[data-vid="${CSS.escape(sharedId)}"]`);
+
+      const matchedVideo = allVideos.find(v =>
+        String(v.id) === String(sharedId) || encodeStartParam(v.id) === String(sharedId)
+      );
+      if (!matchedVideo) return;
+
+      if (!sharedFocusHandled) {
+        sharedFocusHandled = true;
+        currentCat = "All";
+        const searchEl = document.getElementById("searchInput");
+        if (searchEl) searchEl.value = "";
+        renderCategories();
+        renderVideos();
+        return;
+      }
+
+      const targetCard = document.querySelector(`.card[data-vid="${CSS.escape(String(matchedVideo.id))}"]`);
       if (targetCard) {
         document.querySelectorAll(".card.highlight").forEach(c => c.classList.remove("highlight"));
         targetCard.classList.add("highlight");
-        targetCard.scrollIntoView({ behavior: "smooth", block: "center" });
+        setTimeout(() => {
+          targetCard.scrollIntoView({ behavior: "smooth", block: "center" });
+        }, 120);
       }
     }
 
@@ -1027,6 +1083,7 @@
         return;
       }
 
+      const sharedId = getSharedVideoIdFromUrl();
       const q = (document.getElementById("searchInput").value || "").toLowerCase().trim();
       const orderedVideos = sortNewestFirst(allVideos);
       const filtered = orderedVideos.filter(v => {
@@ -1039,24 +1096,25 @@
 
       document.getElementById("videoCount").innerText = filtered.length;
       grid.innerHTML = filtered.length
-        ? filtered.map(v => createCardHTML(v)).join("")
+        ? filtered.map(v => createCardHTML(v, sharedId)).join("")
         : `<div class="card" style="padding:18px;text-align:center;color:var(--sub);">No videos found in "${currentCat}".</div>`;
 
       const favItems = orderedVideos.filter(v => favs.includes(v.id));
       favGrid.innerHTML = favItems.length
-        ? favItems.map(v => createCardHTML(v)).join("")
+        ? favItems.map(v => createCardHTML(v, sharedId)).join("")
         : `<p style="color:var(--sub);font-size:13px;">No favorites yet.</p>`;
 
       updateStats();
       focusSharedVideoIfAny();
     }
 
-    function createCardHTML(v) {
+    function createCardHTML(v, sharedId = null) {
       const isFav = favs.includes(v.id);
       const remMs = getRemainingUnlockMs(v.id);
       const stepsNeeded = getStepsForVideo(v);
       const isUnl = stepsNeeded <= 0 || remMs > 0;
       const safeId = String(v.id).replace(/'/g, "\\'");
+      const isSharedTarget = sharedId && (String(v.id) === String(sharedId) || encodeStartParam(v.id) === String(sharedId));
 
       let statusLabel = "🔒 Locked";
       if (stepsNeeded <= 0) {
@@ -1066,14 +1124,16 @@
       }
 
       const newBadge = v.showNewTag ? `<span class="new-tag">NEW</span>` : "";
+      const sharedBadge = isSharedTarget ? `<span class="shared-banner-tag">📌 SELECTED POST</span>` : "";
       const chLabel = v.channelName ? `<div class="channel-sub">📺 ${v.channelName}</div>` : "";
 
       return `
-        <div class="card" data-vid="${String(v.id).replace(/"/g, "&quot;")}">
+        <div class="card ${isSharedTarget ? 'highlight' : ''}" data-vid="${String(v.id).replace(/"/g, "&quot;")}">
           <div class="thumb-wrap">
             <img src="${v.thumb || ''}" alt="thumb" loading="lazy" onerror="this.src='https://picsum.photos/600/360?random=22'" />
             <span class="cat-tag">${v.category || 'HOT'}</span>
             ${newBadge}
+            ${sharedBadge}
           </div>
           <div class="card-body">
             ${chLabel}
@@ -1294,18 +1354,10 @@
         .replace(/^@/, "")
         .split(/[/?#\s]/)[0]
         .replace(/[^A-Za-z0-9_]/g, "");
-      if (!cleaned || cleaned.toLowerCase() === "yourbotusername" || cleaned.toLowerCase() === "playforearnofficialbot") {
+      if (!cleaned || cleaned.toLowerCase() === "yourbotusername" || cleaned.toLowerCase() === "neonorbitgamebot") {
         return DEFAULT_BOT_USERNAME;
       }
       return cleaned;
-    }
-
-    function getCleanMiniAppUrl() {
-      const raw = String((settings && settings.miniAppUrl) || MINI_APP_URL).trim();
-      if (!raw || !/^https?:\/\//i.test(raw)) {
-        return MINI_APP_URL;
-      }
-      return raw.replace(/\/+$/, "") + "/";
     }
 
     function encodeStartParam(rawId) {
@@ -1404,8 +1456,9 @@
             settings = {
               ...settings,
               ...sData,
-              botUsername: DEFAULT_BOT_USERNAME,
-              miniAppUrl: MINI_APP_URL,
+              botUsername: (sData.botUsername && String(sData.botUsername).trim())
+                ? String(sData.botUsername).trim().replace(/^@/, "")
+                : DEFAULT_BOT_USERNAME,
               adEnabled: sData.adEnabled === false || sData.adEnabled === "false" ? false : true,
               adSteps: parseInt(sData.adSteps, 10) || 3
             };

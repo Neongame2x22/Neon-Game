@@ -86,6 +86,7 @@
       justify-content: space-between;
       padding: 12px 16px;
       border-bottom: 1px solid var(--border);
+      gap: 8px;
     }
     body.light .header {
       background: rgba(255, 255, 255, 0.92);
@@ -93,7 +94,14 @@
     .header-left {
       display: flex;
       align-items: center;
-      gap: 10px;
+      gap: 8px;
+      min-width: 0;
+    }
+    .header-right {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-shrink: 0;
     }
     .badge {
       background: var(--accent-grad);
@@ -101,8 +109,38 @@
       font-size: 10px;
       font-weight: 800;
       letter-spacing: 0.6px;
-      padding: 3px 8px;
+      padding: 3px 7px;
       border-radius: 6px;
+    }
+    .live-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 4px 9px;
+      border-radius: 999px;
+      background: rgba(16, 185, 129, 0.14);
+      border: 1px solid rgba(16, 185, 129, 0.35);
+      color: #34d399;
+      font-size: 11px;
+      font-weight: 700;
+      white-space: nowrap;
+    }
+    body.light .live-pill {
+      color: #047857;
+      background: rgba(16, 185, 129, 0.12);
+    }
+    .live-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: #10b981;
+      box-shadow: 0 0 0 0 rgba(16, 185, 129, 0.7);
+      animation: livePulse 1.6s infinite;
+    }
+    @keyframes livePulse {
+      0% { box-shadow: 0 0 0 0 rgba(16, 185, 129, 0.7); }
+      70% { box-shadow: 0 0 0 6px rgba(16, 185, 129, 0); }
+      100% { box-shadow: 0 0 0 0 rgba(16, 185, 129, 0); }
     }
     .icon-btn {
       background: var(--elevated);
@@ -661,10 +699,14 @@
   <div class="header">
     <div class="header-left">
       <button class="icon-btn" onclick="toggleDrawer()">☰</button>
-      <span style="font-weight:800;font-size:15px;" id="headerTitle">Viral Hub</span>
+      <span style="font-weight:800;font-size:15px;white-space:nowrap;" id="headerTitle">Viral Hub</span>
       <span class="badge" id="headerBadge">HUB</span>
     </div>
-    <div style="display:flex;gap:8px;">
+    <div class="header-right">
+      <div class="live-pill" title="Active Users Online">
+        <span class="live-dot"></span>
+        <span id="activeUsersCount">1</span> Live
+      </div>
       <button class="icon-btn" onclick="toggleSearch()">🔍</button>
       <button class="icon-btn" onclick="switchTab('profile')">👤</button>
     </div>
@@ -776,11 +818,13 @@
   </div>
 
   <script>
-    const FIREBASE_URL = "https://viral-1cf2b-default-rtdb.firebaseio.com";
+    const FIREBASE_URL = "https://viral-hub-4a192-default-rtdb.firebaseio.com";
     const DEFAULT_BOT_USERNAME = "neongameviralbot";
     const PRE_AD_SECONDS = 5;
     const POST_AD_SECONDS = 5;
     const UNLOCK_DURATION_MS = 3 * 60 * 1000;
+    const ACTIVE_TTL_MS = 45 * 1000;
+    const HEARTBEAT_INTERVAL_MS = 15 * 1000;
 
     const tg = window.Telegram && window.Telegram.WebApp ? window.Telegram.WebApp : null;
     try {
@@ -797,6 +841,71 @@
     document.getElementById("uName").innerText = user.first_name || "Guest";
     document.getElementById("uId").innerText = "ID: " + user.id;
     document.getElementById("uAvatar").innerText = (user.first_name || "G").charAt(0).toUpperCase();
+
+    // Unique presence ID per open session
+    const sessionId = "u_" + String(user.id || "guest").replace(/[^A-Za-z0-9_]/g, "") + "_" + Math.random().toString(36).slice(2, 8);
+    let presenceInterval = null;
+
+    async function sendPresencePing() {
+      try {
+        await fetch(`${FIREBASE_URL}/activeUsers/${sessionId}.json`, {
+          method: "PUT",
+          body: JSON.stringify({ lastSeen: Date.now(), name: user.first_name || "Guest" })
+        });
+      } catch (e) {}
+    }
+
+    function removePresence() {
+      const url = `${FIREBASE_URL}/activeUsers/${sessionId}.json`;
+      try {
+        fetch(url, { method: "DELETE", keepalive: true }).catch(() => {});
+      } catch (e) {}
+    }
+
+    async function refreshActiveUsersCount() {
+      try {
+        const res = await fetch(`${FIREBASE_URL}/activeUsers.json`);
+        if (!res.ok) return;
+        const data = await res.json();
+        const now = Date.now();
+        let count = 0;
+
+        if (data && typeof data === "object") {
+          const keys = Object.keys(data);
+          for (const k of keys) {
+            const entry = data[k];
+            const lastSeen = entry && typeof entry === "object" ? Number(entry.lastSeen || 0) : 0;
+            if (lastSeen && (now - lastSeen) <= ACTIVE_TTL_MS) {
+              count++;
+            } else if (lastSeen && (now - lastSeen) > ACTIVE_TTL_MS) {
+              // Automatically clean up stale sessions
+              fetch(`${FIREBASE_URL}/activeUsers/${encodeURIComponent(k)}.json`, { method: "DELETE" }).catch(() => {});
+            }
+          }
+        }
+        const el = document.getElementById("activeUsersCount");
+        if (el) el.innerText = Math.max(1, count);
+      } catch (e) {}
+    }
+
+    function startPresenceTracking() {
+      sendPresencePing().then(refreshActiveUsersCount);
+      if (presenceInterval) clearInterval(presenceInterval);
+      presenceInterval = setInterval(() => {
+        if (document.visibilityState === "hidden") return;
+        sendPresencePing().then(refreshActiveUsersCount);
+      }, HEARTBEAT_INTERVAL_MS);
+
+      window.addEventListener("beforeunload", removePresence);
+      window.addEventListener("pagehide", removePresence);
+      document.addEventListener("visibilitychange", () => {
+        if (document.visibilityState === "hidden") {
+          removePresence();
+        } else {
+          sendPresencePing().then(refreshActiveUsersCount);
+        }
+      });
+    }
 
     let settings = {
       adEnabled: true,
@@ -1441,6 +1550,7 @@
       renderCategories();
       renderVideos();
       updateStats();
+      startPresenceTracking();
 
       if (!FIREBASE_URL || FIREBASE_URL.includes("your-project-default-rtdb")) {
         isVideosLoaded = true;
